@@ -40,206 +40,53 @@ flowchart TB
     ECR -->|docker pull| F
     F -->|proxy API| B
     B -->|MySQL| D
-    U --> F
-    F --- IGW
-    NAT --- B
-```
+    # DEVOPSLOKISIMOOOOOOOOOOOOOOOOOO
 
-![Diagrama de arquitectura AWS Innovatech Chile](docs/arquitectura-aws.png)
+    Proyecto EP3 — Orquestación y CI/CD en AWS
 
-> **Editar el diagrama visual:** [`docs/arquitectura-aws.drawio`](docs/arquitectura-aws.drawio) en [diagrams.net](https://app.diagrams.net) (libreria AWS19). Exporta PNG y reemplaza `docs/arquitectura-aws.png`.
+    Descripción
+    - Infraestructura y código para desplegar un sistema de ventas y despachos en AWS (ECS/ECR, ALB, EC2 MySQL) y pipeline CI/CD con GitHub Actions.
 
-### Flujo de comunicación en producción
+    Contenido principal
+    - `proyecto semestral/` — frontend, backends y Dockerfiles
+    - `proyecto semestral/infra/etapa_kubernetes/` — Terraform para VPC, ECS/EKS, ALB, ECR y MySQL
+    - `k8s/` — manifiestos Kubernetes (deployments, services, hpa, mysql)
+    - `.github/workflows/` — workflows CI/CD
 
-| Origen | Destino | Puerto | Protocolo |
-|--------|---------|--------|-------------|
-| Internet | EC2 Frontend | 80 | HTTP (único acceso público) |
-| Frontend (nginx) | EC2 Backend | 8080 / 8081 | Proxy API REST |
-| Backend (Spring Boot) | EC2 Database | 3306 | MySQL |
-| EC2 privadas | Amazon ECR | 443 | Pull de imágenes (vía NAT) |
-| GitHub Actions | EC2 Frontend | 22 | SSH (bastion) |
-| GitHub Actions | EC2 Backend | 22 | SSH ProxyJump vía frontend |
+    Requisitos rápidos
+    - `git`, `docker` y `terraform` instalados localmente para pruebas.
+    - GitHub Actions secrets: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (permisos para ECR, ECS y Terraform if using workflow apply).
 
----
+    1) Desarrollo local (Docker Compose)
 
-## Estructura del proyecto
+    ```bash
+    cd "proyecto semestral"
+    cp .env.example .env
+    docker compose up -d --build
+    ```
 
-```
-Devops-EV2/
-├── README.md                          # Documentacion principal (esta pagina)
-├── docs/
-│   ├── arquitectura-aws.png           # Diagrama exportado (imagen)
-│   └── arquitectura-aws.drawio        # Fuente editable draw.io
-├── .github/workflows/
-│   ├── ci.yml                         # Integracion continua
-│   └── deploy.yml                     # Despliegue continuo
-└── proyecto semestral/
-    ├── docker-compose.yml
-    ├── .env.example
-    ├── infra/
-    │   ├── etapa_1/                   # Terraform: ECR
-    │   └── etapa_2/                   # Terraform: VPC + EC2
-    ├── back-Ventas_SpringBoot/
-    ├── back-Despachos_SpringBoot/
-    └── front_despacho/
-```
+    2) Despliegue infra en AWS (Terraform)
 
----
+    ```bash
+    cd "proyecto semestral/infra/etapa_kubernetes"
+    terraform init
+    terraform plan -out=plan.tf
+    terraform apply "plan.tf"
+    ```
 
-## Requisitos
+    3) Pipeline CI/CD
+    - El workflow principal está en `.github/workflows/deploy-ecs.yml`. Cuando se haga push a `main` el workflow crea la infra (Terraform), construye y sube imágenes a ECR y actualiza los servicios ECS.
 
-| Herramienta | Versión mínima |
-|-------------|----------------|
-| [Docker](https://www.docker.com/) | 24+ |
-| [Docker Compose](https://docs.docker.com/compose/) | v2 |
-| [Terraform CLI](https://www.terraform.io/downloads) | >= 1.0 |
-| [AWS CLI](https://aws.amazon.com/cli/) | v2 (opcional) |
-| Cuenta **AWS** | AWS Academy Learner Lab o cuenta con permisos EC2/VPC/ECR |
-| [GitHub](https://github.com/) | Repositorio con Actions habilitado |
+    Flujo Git sugerido
+    - `develop` para integración; `feature/*` para trabajo; `hotfix/*` y `fix/*` para correcciones; `deploy` para despliegues controlados; `main` código estable.
 
-**Provider Terraform:** `hashicorp/aws` ~> 5.0  
-**Región por defecto:** `us-east-1`
+    Notas
+    - Verifica el role `LabRole` y permisos en AWS Academy antes de ejecutar `terraform apply` desde Actions.
+    - Ajusta `variables.tf` si usas otra región o nombre de proyecto.
 
----
+    Contacto
+    - Equipo DevOps
 
-## Inicio rápido
-
-### 1. Ejecución local (Docker Compose)
-
-```bash
-cd "proyecto semestral"
-cp .env.example .env
-docker compose up -d --build
-```
-
-Acceso: **http://localhost**
-
-Los datos de ventas se cargan automáticamente si la base está vacía. Pulsa **Consultar** en las tarjetas para ver las APIs en acción.
-
-### 2. Infraestructura AWS (Terraform)
-
-**Etapa 1 — Repositorios ECR**
-
-```bash
-cd "proyecto semestral/infra/etapa_1"
-terraform init
-terraform apply
-```
-
-**Etapa 2 — VPC, subredes, NAT, 3 EC2 y Security Groups**
-
-> Ejecuta siempre **etapa_1** antes que **etapa_2**. La etapa 2 reutiliza los repositorios ECR mediante *data sources*.
-
-```bash
-cd "../etapa_2"
-cp terraform.tfvars.example terraform.tfvars
-# Edita key_pair_name y db_password
-terraform init
-terraform plan
-terraform apply
-```
-
-**Outputs útiles:**
-
-```bash
-terraform output frontend_public_ip
-terraform output backend_private_ip
-terraform output database_private_ip
-```
-
-### 3. Despliegue con GitHub Actions
-
-Configura los [secrets](#secrets-de-github) y haz push a la rama **`deploy`**:
-
-```bash
-git checkout deploy
-git merge main
-git push origin deploy
-```
-
-La aplicación quedará disponible en: `http://<frontend_public_ip>`
-
----
-
-## Qué despliega cada etapa
-
-### Etapa 1 — `infra/etapa_1`
-
-| Recurso | Nombre |
-|---------|--------|
-| `aws_ecr_repository` | `innovatech-backend-ventas` |
-| `aws_ecr_repository` | `innovatech-backend-despachos` |
-| `aws_ecr_repository` | `innovatech-frontend` |
-
-Escaneo de vulnerabilidades en push habilitado.
-
-### Etapa 2 — `infra/etapa_2`
-
-| Categoría | Recursos |
-|-----------|----------|
-| **Red** | VPC `10.0.0.0/16`, subred pública `10.0.1.0/24`, subred privada `10.0.2.0/24` |
-| **Conectividad** | Internet Gateway, NAT Gateway, tablas de ruteo |
-| **Cómputo** | 3 × `aws_instance` (Amazon Linux 2023, Docker en user_data) |
-| **Seguridad** | 3 Security Groups con reglas mínimas entre capas |
-| **Datos** | MySQL 8 en contenedor Docker con volumen persistente |
-
-| Instancia | Rol | Subred | IP pública |
-|-----------|-----|--------|------------|
-| `innovatech-frontend` | nginx + React | Pública | Sí (:80) |
-| `innovatech-backend` | Spring Boot ×2 | Privada | No |
-| `innovatech-database` | MySQL 8 | Privada | No |
-
----
-
-## Estrategia de ramas Git
-
-| Rama | Propósito | Pipeline |
-|------|-----------|----------|
-| `feature/*` / `fix/*` | Desarrollo de funcionalidades | CI al hacer push |
-| `develop` | Integración | CI |
-| `main` | Código estable | CI |
-| `deploy` | Publicación en AWS | **CD** (build → ECR → EC2) |
-
-**Flujo recomendado:**
-
-```
-feature/* → develop → main → deploy
-```
-
----
-
-## Pipelines CI/CD
-
-### Integración continua — `ci.yml`
-
-Se ejecuta en **push** a `main`, `develop`, `feature/*`, `fix/*` y en **pull requests** hacia `main` / `develop`.
-
-1. Copia `.env.example` → `.env`
-2. `docker compose build`
-3. `docker compose up -d`
-4. Reintentos con `curl` a `/api/v1/ventas` y `/api/v1/despachos`
-5. `docker compose down -v`
-
-**No despliega en AWS.** Solo valida que el stack Docker funciona.
-
-### Despliegue continuo — `deploy.yml`
-
-Se ejecuta **solo** en push a la rama **`deploy`**.
-
-1. Build multi-plataforma `linux/amd64` de las 3 imágenes
-2. Push a **Amazon ECR** (tag `latest` + SHA del commit)
-3. SSH al frontend con `webfactory/ssh-agent`
-4. **ProxyJump** al backend privado → `docker pull` + `docker run`
-5. Despliegue del frontend con variable `BACKEND_HOST`
-6. Verificación de APIs
-
----
-
-## Secrets de GitHub
-
-`Settings` → `Secrets and variables` → `Actions`
-
-| Secret | Descripción |
 |--------|-------------|
 | `AWS_ACCESS_KEY_ID` | Credencial AWS |
 | `AWS_SECRET_ACCESS_KEY` | Credencial AWS |
@@ -359,5 +206,6 @@ Runs: [GitHub Actions](https://github.com/MonserratHL/Devops-EV2/actions)
 - [Terraform AWS Provider](https://registry.terraform.io/providers/hashicorp/aws/latest/docs)
 - [GitHub Actions](https://docs.github.com/en/actions)
 - Ejemplo de estructura README IaC: [deployment_azure_netwrok_terraform](https://github.com/jorgee-lab/deployment_azure_netwrok_terraform)
-#   D E V O P S L O K I S I M O O O O O O O O O O O O O O O O O O  
+#   D E V O P S L O K I S I M O O O O O O O O O O O O O O O O O O 
+ 
  
