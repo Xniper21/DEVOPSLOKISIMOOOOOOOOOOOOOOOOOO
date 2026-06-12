@@ -1,0 +1,74 @@
+name: CI/CD - Build, Push and Deploy to ECS
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  AWS_REGION: us-east-1
+  PROJECT_NAME: devops-ep2
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v2
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Get AWS account ID
+        id: account
+        run: |
+          echo "ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)" >> $GITHUB_ENV
+
+      - name: Login to ECR
+        uses: aws-actions/amazon-ecr-login@v1
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: 1.5.7
+
+      - name: Terraform init & apply (infra/etapa_kubernetes)
+        env:
+          AWS_REGION: ${{ env.AWS_REGION }}
+        run: |
+          cd "proyecto semestral/infra/etapa_kubernetes"
+          export TF_IN_AUTOMATION=1
+          terraform init -input=false
+          terraform plan -out=plan.tf -input=false
+          terraform apply -auto-approve plan.tf
+
+      - name: Build frontend image
+        run: |
+          docker build -t $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/${{ env.PROJECT_NAME }}-frontend:latest "proyecto semestral/front_despacho"
+          docker push $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/${{ env.PROJECT_NAME }}-frontend:latest
+
+      - name: Build ventas image
+        run: |
+          docker build -t $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/${{ env.PROJECT_NAME }}-back-ventas:latest "proyecto semestral/back-Ventas_SpringBoot/Springboot-API-REST"
+          docker push $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/${{ env.PROJECT_NAME }}-back-ventas:latest
+
+      - name: Build despachos image
+        run: |
+          docker build -t $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/${{ env.PROJECT_NAME }}-back-despachos:latest "proyecto semestral/back-Despachos_SpringBoot/Springboot-API-REST-DESPACHO"
+          docker push $ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/${{ env.PROJECT_NAME }}-back-despachos:latest
+
+      - name: Force new deployment on ECS services
+        run: |
+          CLUSTER="${{ env.PROJECT_NAME }}-cluster"
+          SERVICES=("${{ env.PROJECT_NAME }}-front-service" "${{ env.PROJECT_NAME }}-despachos-service" "${{ env.PROJECT_NAME }}-ventas-service")
+          for S in "${SERVICES[@]}"; do
+            echo "Updating $S on $CLUSTER"
+            aws ecs update-service --cluster "$CLUSTER" --service "$S" --force-new-deployment --region $AWS_REGION
+          done
+
+      - name: Show ECS services
+        run: aws ecs list-services --cluster "${{ env.PROJECT_NAME }}-cluster" --region $AWS_REGION
